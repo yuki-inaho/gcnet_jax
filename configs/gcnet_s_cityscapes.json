@@ -1,0 +1,28 @@
+{
+  "channels": 32,
+  "ppm_channels": 128,
+  "num_blocks_per_stage": [
+    4,
+    4,
+    [
+      5,
+      4
+    ],
+    [
+      5,
+      4
+    ],
+    [
+      2,
+      2
+    ]
+  ],
+  "head_channels": 64,
+  "num_classes": 19,
+  "in_channels": 3,
+  "align_corners": false,
+  "num_3x3_paths": 2,
+  "bn_eps": 1e-05,
+  "bn_momentum": 0.1,
+  "name": "gcnet-s"
+}

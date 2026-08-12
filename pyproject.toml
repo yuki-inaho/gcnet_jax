@@ -1,0 +1,65 @@
+[project]
+name = "gcnet-jax"
+version = "0.1.0"
+description = "JAX/Optax re-implementation of GCNet (Golden Cudgel Network, CVPR 2025) with official checkpoint loading, training and ONNX export. No OpenMMLab dependency."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "yuki-inaho", email = "yoshikawa@inaho.co" }]
+keywords = ["jax", "semantic-segmentation", "gcnet", "onnx", "cityscapes"]
+
+dependencies = [
+    "jax>=0.4.35",
+    "optax>=0.2.3",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.10",
+    "pillow>=10.4",
+    "onnx>=1.17",
+    "onnxruntime>=1.19",
+]
+
+[project.optional-dependencies]
+# Only needed to read official ``.pth`` checkpoints and to run the PyTorch
+# reference used for numerical parity checks. Never imported by the JAX runtime.
+torch = ["torch>=2.4"]
+
+[project.scripts]
+gcnet-import-ckpt = "gcnet_jax.cli.import_checkpoint:main"
+gcnet-reparam = "gcnet_jax.cli.reparameterize:main"
+gcnet-export-onnx = "gcnet_jax.cli.export_onnx:main"
+gcnet-infer-onnx = "gcnet_jax.cli.infer_onnx:main"
+gcnet-infer-jax = "gcnet_jax.cli.infer_jax:main"
+gcnet-train = "gcnet_jax.cli.train:main"
+gcnet-validate = "gcnet_jax.cli.validate:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gcnet_jax"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["temp", "reference_torch/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E741", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "slow: marks tests that take a long time",
+    "needs_torch: requires the optional torch extra",
+    "needs_weights: requires official pretrained checkpoints under temp/weights",
+]

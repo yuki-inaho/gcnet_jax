@@ -1,0 +1,37 @@
+# Scratch / working area (never tracked)
+temp/
+.serena/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+
+# uv / venv
+.venv/
+venv/
+
+# Model weights & exported artifacts (large binaries).
+# Anchored to the repository root so that source packages such as
+# src/gcnet_jax/data/ are still tracked.
+/weights/
+/artifacts/
+/work_dirs/
+*.pth
+*.onnx
+*.npz
+*.ckpt
+*.safetensors
+
+# Datasets
+/data/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
