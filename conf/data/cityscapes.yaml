@@ -1,0 +1,15 @@
+# Official Cityscapes recipe: gcnet-s/m/l_4xb3-120k_cityscapes-1024x1024.py.
+defaults:
+  - data_schema
+  - _self_
+
+kind: cityscapes
+# No sensible repo-relative default exists for the full dataset; override with
+# `data.root=/path/to/cityscapes`.
+root: ???
+
+scale: [2048, 1024]
+ratio_range: [0.5, 2.0]
+crop_size: [1024, 1024]
+cat_max_ratio: 0.75
+flip_prob: 0.5

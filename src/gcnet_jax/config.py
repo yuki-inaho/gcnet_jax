@@ -211,5 +211,9 @@ class TrainConfig:
 
     seed: int = 304
 
+    #: Convolution lowering passed to :class:`~gcnet_jax.backend.JaxBackend`.
+    #: ``"gemm"`` avoids cuDNN entirely, which is required on Pascal GPUs.
+    conv_impl: str = "auto"
+
     def to_dict(self) -> dict:
         return asdict(self)

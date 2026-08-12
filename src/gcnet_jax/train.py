@@ -19,6 +19,7 @@ import json
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from .structure import GCNetStructure, build_structure
 
 __all__ = [
     "TrainState",
+    "enable_compilation_cache",
     "evaluate",
     "load_train_checkpoint",
     "make_train_step",
@@ -46,6 +48,20 @@ __all__ = [
 ]
 
 Tree = dict[str, jax.Array]
+
+
+def enable_compilation_cache(directory: str | Path, *, min_compile_time_s: float = 1.0) -> Path:
+    """Persist XLA executables so repeated runs skip recompilation.
+
+    GCNet's training step takes about a minute to compile on GPU; caching it
+    turns every subsequent run of the same shape into a near-instant start.
+    """
+    path = Path(directory)
+    path.mkdir(parents=True, exist_ok=True)
+    jax.config.update("jax_compilation_cache_dir", str(path))
+    jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", min_compile_time_s)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +141,11 @@ def _loss_fn(
     train_config: TrainConfig,
 ) -> tuple[jax.Array, tuple[Tree, dict[str, jax.Array]]]:
     backend = JaxBackend(
-        params, state, training=True, momentum=structure.config.bn_momentum
+        params,
+        state,
+        training=True,
+        momentum=structure.config.bn_momentum,
+        conv_impl=train_config.conv_impl,
     )
     out = forward(backend, structure, images, deploy=False, training=True, upsample=True)
     assert out.aux_logits is not None
@@ -160,7 +180,10 @@ def make_train_step(
     )
     grad_fn = jax.value_and_grad(_loss_fn, has_aux=True)
 
-    @jax.jit
+    # ``params``/``state``/``opt_state`` are replaced by the step's outputs, so
+    # their buffers can be reused in place.  On an 8 GiB card this both removes
+    # a full copy of the parameter tree per iteration and cuts peak memory.
+    @partial(jax.jit, donate_argnums=(0, 1, 2))
     def step(
         params: Tree,
         state: Tree,
@@ -187,12 +210,14 @@ def make_train_step(
 # ---------------------------------------------------------------------------
 # Evaluation
 # ---------------------------------------------------------------------------
-def make_eval_step(structure: GCNetStructure, *, deploy: bool = False):
+def make_eval_step(
+    structure: GCNetStructure, *, deploy: bool = False, conv_impl: str | None = None
+):
     """Build a jitted inference step returning the per-pixel argmax."""
 
     @jax.jit
     def step(params: Tree, state: Tree, images: jax.Array) -> jax.Array:
-        backend = JaxBackend(params, state, training=False)
+        backend = JaxBackend(params, state, training=False, conv_impl=conv_impl)
         out = forward(backend, structure, images, deploy=deploy, training=False, upsample=True)
         return jnp.argmax(out.logits, axis=1)
 
@@ -207,9 +232,10 @@ def evaluate(
     *,
     ignore_index: int = 255,
     deploy: bool = False,
+    conv_impl: str | None = None,
 ) -> dict[str, Any]:
     """Run inference over ``batches`` and return mIoU/aAcc/mAcc."""
-    step = make_eval_step(structure, deploy=deploy)
+    step = make_eval_step(structure, deploy=deploy, conv_impl=conv_impl)
     matrix = ConfusionMatrix(structure.config.num_classes, ignore_index=ignore_index)
     for images, labels in batches:
         prediction = np.asarray(step(params, state, jnp.asarray(images)))

@@ -18,6 +18,12 @@ from gcnet_jax.data.folder import (
     PairedSegmentationDataset,
     colorize_with,
 )
+from gcnet_jax.data.loader import (
+    CachedDataset,
+    benchmark_loader,
+    build_batches,
+    prefetch,
+)
 from gcnet_jax.data.synthetic import make_synthetic_cityscapes
 from gcnet_jax.data.transforms import (
     IGNORE_INDEX,
@@ -49,6 +55,10 @@ __all__ = [
     "DatasetMeta",
     "PairedSegmentationDataset",
     "colorize_with",
+    "CachedDataset",
+    "benchmark_loader",
+    "build_batches",
+    "prefetch",
     "make_synthetic_cityscapes",
     "IGNORE_INDEX",
     "PhotoMetricDistortion",

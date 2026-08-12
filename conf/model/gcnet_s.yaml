@@ -1,0 +1,17 @@
+# gcnet-s: matches `gcnet_jax.config.VARIANTS["s"]` exactly (see
+# gcnet-s_4xb3-120k_cityscapes-1024x1024.py). `variant: null` so per-field
+# overrides (e.g. shrinking `channels` for a fast self-test) take effect --
+# with `variant` set, `to_model_config` would go through `get_config()` and
+# ignore the explicit fields below.
+defaults:
+  - model_schema
+  - _self_
+
+variant: null
+channels: 32
+ppm_channels: 128
+num_blocks_per_stage: [4, 4, [5, 4], [5, 4], [2, 2]]
+head_channels: 64
+num_classes: 19
+num_3x3_paths: 2
+name: gcnet-s

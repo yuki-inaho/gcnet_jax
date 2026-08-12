@@ -16,13 +16,14 @@ weights.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+import os
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
 from jax import lax
 
-__all__ = ["Backend", "JaxBackend"]
+__all__ = ["DEFAULT_CONV_IMPL", "Backend", "ConvImpl", "JaxBackend"]
 
 
 @runtime_checkable
@@ -60,6 +61,86 @@ class Backend(Protocol):
         """Static ``(height, width)`` of ``x``."""
 
 
+ConvImpl = Literal["auto", "gemm"]
+
+#: Default convolution lowering, overridable with ``GCNET_JAX_CONV=gemm``.
+#: See :class:`JaxBackend` for why ``gemm`` exists.
+DEFAULT_CONV_IMPL: ConvImpl = os.environ.get("GCNET_JAX_CONV", "auto")  # type: ignore[assignment]
+
+
+def _conv_as_gemm(
+    x: jax.Array, weight: jax.Array, *, stride: int, padding: int
+) -> jax.Array:
+    """Convolution expressed purely as contractions, bypassing cuDNN.
+
+    A ``kh x kw`` convolution is the sum over taps of ``kh * kw`` strided
+    slices, each contracted with the corresponding ``[out, in]`` slice of the
+    kernel.  XLA lowers every contraction to a cuBLAS GEMM, so this path works
+    on devices whose cuDNN build has no usable convolution engine.
+
+    Mathematically identical to ``lax.conv_general_dilated`` with NCHW/OIHW
+    layout; only the floating-point accumulation order differs.
+    """
+    _, _, kernel_h, kernel_w = weight.shape
+    if padding:
+        x = jnp.pad(x, ((0, 0), (0, 0), (padding, padding), (padding, padding)))
+    batch, channels, height, width = x.shape
+    out_h = (height - kernel_h) // stride + 1
+    out_w = (width - kernel_w) // stride + 1
+
+    total: jax.Array | None = None
+    for i in range(kernel_h):
+        for j in range(kernel_w):
+            patch = lax.slice(
+                x,
+                (0, 0, i, j),
+                (batch, channels, i + (out_h - 1) * stride + 1, j + (out_w - 1) * stride + 1),
+                (1, 1, stride, stride),
+            )
+            term = jnp.einsum("nchw,oc->nohw", patch, weight[:, :, i, j])
+            total = term if total is None else total + term
+    assert total is not None
+    return total
+
+
+def _avg_pool_separable(
+    x: jax.Array, *, kernel: int, stride: int, padding: int
+) -> jax.Array:
+    """``AvgPool2d(count_include_pad=True)`` as two separable shifted sums.
+
+    Used by the ``gemm`` convolution path so that pooling does not go through a
+    depth-wise convolution (and therefore not through cuDNN either).
+    """
+    if padding:
+        x = jnp.pad(x, ((0, 0), (0, 0), (padding, padding), (padding, padding)))
+    batch, channels, height, width = x.shape
+    out_h = (height - kernel) // stride + 1
+    out_w = (width - kernel) // stride + 1
+
+    rows: jax.Array | None = None
+    for i in range(kernel):
+        band = lax.slice(
+            x,
+            (0, 0, i, 0),
+            (batch, channels, i + (out_h - 1) * stride + 1, width),
+            (1, 1, stride, 1),
+        )
+        rows = band if rows is None else rows + band
+    assert rows is not None
+
+    total: jax.Array | None = None
+    for j in range(kernel):
+        band = lax.slice(
+            rows,
+            (0, 0, 0, j),
+            (batch, channels, out_h, j + (out_w - 1) * stride + 1),
+            (1, 1, 1, stride),
+        )
+        total = band if total is None else total + band
+    assert total is not None
+    return total / float(kernel * kernel)
+
+
 class JaxBackend:
     """Evaluate the network with JAX.
 
@@ -69,6 +150,21 @@ class JaxBackend:
         training: Use batch statistics and record updated running statistics.
         momentum: BatchNorm running-statistics momentum (PyTorch convention:
             ``new = (1 - momentum) * old + momentum * batch``).
+        conv_impl: How convolutions are lowered.
+
+            ``"auto"``
+                ``lax.conv_general_dilated``, which XLA:GPU maps onto cuDNN.
+            ``"gemm"``
+                Decompose a ``kh x kw`` convolution into ``kh * kw`` shifted
+                contractions, each of which XLA lowers to a cuBLAS GEMM, and
+                express average pooling as separable shifted sums.  The result
+                is mathematically identical but **never calls cuDNN**.
+
+            The ``gemm`` path exists because cuDNN 9 has no working convolution
+            engine for Pascal (sm_61) GPUs: every algorithm fails with
+            ``CUDNN_STATUS_EXECUTION_FAILED`` while cuBLAS works fine.  It is
+            also useful on any device where cuDNN autotuning misbehaves.
+            Defaults to :data:`DEFAULT_CONV_IMPL` (env ``GCNET_JAX_CONV``).
 
     After a forward pass in training mode, :attr:`new_state` holds the updated
     buffers for every BatchNorm that was visited.
@@ -81,11 +177,15 @@ class JaxBackend:
         *,
         training: bool = False,
         momentum: float = 0.1,
+        conv_impl: ConvImpl | None = None,
     ) -> None:
         self.params = params
         self.state = state if state is not None else {}
         self.training = training
         self.momentum = momentum
+        self.conv_impl: ConvImpl = conv_impl or DEFAULT_CONV_IMPL
+        if self.conv_impl not in ("auto", "gemm"):
+            raise ValueError(f"unknown conv_impl {self.conv_impl!r}; expected 'auto' or 'gemm'")
         self.new_state: dict[str, jax.Array] = {}
 
     # -- parameter access ----------------------------------------------------------
@@ -112,13 +212,16 @@ class JaxBackend:
         padding: int,
     ) -> jax.Array:
         weight = self.param(weight_key)
-        y = lax.conv_general_dilated(
-            x,
-            weight,
-            window_strides=(stride, stride),
-            padding=((padding, padding), (padding, padding)),
-            dimension_numbers=("NCHW", "OIHW", "NCHW"),
-        )
+        if self.conv_impl == "gemm":
+            y = _conv_as_gemm(x, weight, stride=stride, padding=padding)
+        else:
+            y = lax.conv_general_dilated(
+                x,
+                weight,
+                window_strides=(stride, stride),
+                padding=((padding, padding), (padding, padding)),
+                dimension_numbers=("NCHW", "OIHW", "NCHW"),
+            )
         if bias_key is not None:
             y = y + self.param(bias_key).reshape(1, -1, 1, 1)
         return y
@@ -176,11 +279,13 @@ class JaxBackend:
         )
 
     def avg_pool(self, x: jax.Array, *, kernel: int, stride: int, padding: int) -> jax.Array:
-        # Expressed as a depth-wise convolution with a constant ``1 / k^2``
-        # kernel.  This is exactly ``nn.AvgPool2d(count_include_pad=True)``
-        # (zero padding contributes 0 to the sum while the divisor stays the
-        # full window area) and, unlike ``lax.reduce_window``, it supports
-        # reverse-mode differentiation.
+        # ``nn.AvgPool2d(count_include_pad=True)``: zero padding contributes 0 to
+        # the sum while the divisor stays the full window area.  Unlike
+        # ``lax.reduce_window`` both formulations below support reverse-mode
+        # differentiation.
+        if self.conv_impl == "gemm":
+            return _avg_pool_separable(x, kernel=kernel, stride=stride, padding=padding)
+        # Depth-wise convolution with a constant ``1 / k^2`` kernel.
         channels = x.shape[1]
         weight = jnp.full((channels, 1, kernel, kernel), 1.0 / (kernel * kernel), x.dtype)
         return lax.conv_general_dilated(

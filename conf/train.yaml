@@ -1,0 +1,59 @@
+# Top-level GCNet-JAX training configuration.
+#
+# `config_schema` (a `gcnet_jax.conf.Config` structured config) is merged
+# first so every field below -- and every group's fields -- is type-checked;
+# `_self_` then layers this file's own values, and the three groups
+# (model/data/optim) layer their own on top of that.
+defaults:
+  - config_schema
+  - _self_
+  - model: gcnet_s
+  - data: synthetic
+  - optim: poly_sgd
+
+train:
+  work_dir: work_dirs/gcnet
+  resume: null
+  eval_at_end: false
+
+  # Pipeline recipe mirrored from `TrainConfig` for a complete/serialisable
+  # training recipe. The pipeline actually used to build batches is driven by
+  # `data.*` (dataset-specific) instead -- see `gcnet_jax.conf.DataConf`.
+  crop_size: [1024, 1024]
+  base_scale: [2048, 1024]
+  ratio_range: [0.5, 2.0]
+  cat_max_ratio: 0.75
+  flip_prob: 0.5
+  photometric_distortion: true
+
+  batch_size: 12
+  max_iters: 120000
+  val_interval: 12000
+  log_interval: 50
+  ckpt_interval: 12000
+
+  ignore_index: 255
+  aux_loss_weight: 0.4
+  main_loss_weight: 1.0
+  # 19-class Cityscapes `OhemCrossEntropy` weights; override for other
+  # datasets (e.g. `[1.0, 1.0]` for DRIVE's 2 classes).
+  class_weight: [
+    0.8373, 0.918, 0.866, 1.0345, 1.0166, 0.9969, 0.9754, 1.0489, 0.8786,
+    1.0023, 0.9539, 0.9843, 1.1116, 0.9037, 1.0865, 1.0955, 1.0865, 1.1529,
+    1.0507,
+  ]
+
+  seed: 304
+  conv_impl: auto
+
+run:
+  seed: 304
+  conv_impl: auto
+  pretrained: null
+  log_level: INFO
+
+hydra:
+  run:
+    dir: ${train.work_dir}/${now:%Y%m%d-%H%M%S}
+  job:
+    chdir: false

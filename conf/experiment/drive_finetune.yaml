@@ -1,0 +1,30 @@
+# @package _global_
+# Reproduces `temp/experiments/drive/train_drive.py`'s default invocation:
+#   uv run python temp/experiments/drive/train_drive.py \
+#       --data-root temp/data/drive --weights temp/weights/gcnet_s_cityscapes.pth \
+#       --iters 4000 --batch-size 8 --crop 256 --lr 0.01
+#
+# Usage: `uv run gcnet-train-hydra +experiment=drive_finetune`
+defaults:
+  - override /model: gcnet_s
+  - override /data: drive
+  - _self_
+
+model:
+  num_classes: 2
+
+train:
+  max_iters: 4000
+  batch_size: 8
+  lr: 0.01
+  class_weight: [1.0, 1.0]
+  # `int(batch_size * crop_h * crop_w * 0.042)`, the official ~4.2%-of-batch
+  # OHEM floor used by the original DRIVE experiment (crop is 256x256, from
+  # `data/drive.yaml`).
+  ohem_min_kept: 22020
+  work_dir: temp/experiments/drive/hydra_run
+  eval_at_end: true
+
+run:
+  pretrained: temp/weights/gcnet_s_cityscapes.pth
+  conv_impl: gemm

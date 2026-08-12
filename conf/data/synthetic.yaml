@@ -1,0 +1,19 @@
+# Fast self-test: a throwaway Cityscapes-layout dataset generated on the fly
+# (see `gcnet_jax.data.synthetic.make_synthetic_cityscapes`), trained at
+# 64x64 crops so a full run finishes in seconds on CPU.
+defaults:
+  - data_schema
+  - _self_
+
+kind: synthetic
+root: ${train.work_dir}/synthetic_data
+num_train: 8
+num_val: 4
+height: 96
+width: 192
+
+scale: [192, 96]
+ratio_range: [0.75, 1.25]
+crop_size: [64, 64]
+cat_max_ratio: 1.0
+flip_prob: 0.5

@@ -1,0 +1,13 @@
+# gcnet-l: matches `gcnet_jax.config.VARIANTS["l"]` exactly.
+defaults:
+  - model_schema
+  - _self_
+
+variant: null
+channels: 64
+ppm_channels: 128
+num_blocks_per_stage: [5, 5, [5, 5], [5, 5], [3, 3]]
+head_channels: 256
+num_classes: 19
+num_3x3_paths: 2
+name: gcnet-l

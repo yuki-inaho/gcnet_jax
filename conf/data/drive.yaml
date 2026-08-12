@@ -1,0 +1,25 @@
+# DRIVE (retinal vessel segmentation, 2 classes): temp/experiments/drive/train_drive.py
+# ported to the generic `PairedSegmentationDataset`.
+defaults:
+  - data_schema
+  - _self_
+
+kind: paired
+train_image_dir: temp/data/drive/images/train
+train_mask_dir: temp/data/drive/masks/train
+val_image_dir: temp/data/drive/images/val
+val_mask_dir: temp/data/drive/masks/val
+classes: [background, vessel]
+palette: [[0, 0, 0], [255, 0, 0]]
+# Used only for evaluation: out-of-field-of-view ground-truth pixels are
+# masked to `ignore_index` before scoring, the standard DRIVE protocol.
+fov_dir: temp/data/drive/fov/val
+
+# scale=(584, 584) on native 584x565 images is a keep-ratio no-op (identity
+# resize), matching the original experiment script.
+scale: [584, 584]
+ratio_range: [0.5, 2.0]
+crop_size: [256, 256]
+# 91% of DRIVE is background; a category-balance retry would never converge.
+cat_max_ratio: 1.0
+flip_prob: 0.5
